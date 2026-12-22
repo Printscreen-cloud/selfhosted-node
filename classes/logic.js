@@ -10,6 +10,19 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const appRoot = path.resolve(__dirname, '..');
 const publicFolder = path.resolve(appRoot, process.env.PUBLIC_FOLDER || 'public');
 
+export function sourceFileUrl(domain, folder, filename) {
+	if (typeof domain !== 'string' || domain.trim() === '') throw new Error('Missing source node domain');
+	const protocol = /^(localhost|127\.0\.0\.1)(:|$)/.test(domain) ? 'http' : 'https';
+	const url = new URL(domain.includes('://') ? domain : `${protocol}://${domain}`);
+	if ((url.protocol !== 'http:' && url.protocol !== 'https:') || url.username || url.password) {
+		throw new Error('Invalid source node URL');
+	}
+	url.pathname = `/${encodeURIComponent(folder)}/${encodeURIComponent(filename)}`;
+	url.search = '';
+	url.hash = '';
+	return url.href;
+}
+
 class Logic {
 	taskList = {};
 
@@ -24,7 +37,7 @@ class Logic {
 		return resolved;
 	}
 
-	async moveFile(fileFolder, fullUrl, targetFile, uid) {
+	async moveFile(fileFolder, hostdomain, targetFile, uid) {
 		const fullPath = this.resolvePublicPath(fileFolder);
 		if (!fs.existsSync(fullPath)) {
 			logs.log(`Creating folder ${fullPath}`);
@@ -33,7 +46,8 @@ class Logic {
 
 		if (!fs.existsSync(targetFile)) {
 			try {
-				const fileResponse = await axios.get(fullUrl, { responseType: 'arraybuffer' });
+				const url = sourceFileUrl(hostdomain, fileFolder, path.basename(targetFile));
+				const fileResponse = await axios.get(url, { responseType: 'arraybuffer' });
 
 				fs.writeFileSync(targetFile, fileResponse.data);
 				logs.log(`[${uid}] Processed file ${targetFile}`);
@@ -123,12 +137,11 @@ class Logic {
 
 			await Promise.all(actions.map(async (row) => {
 				const { uid, folder, filename, extension, hostdomain } = row.data;
-				const fullUrl = `http://${hostdomain}/${folder}/${filename}.${extension}`;
 				const targetFile = this.resolvePublicPath(folder, `${filename}.${extension}`);
 
 				switch (row.type) {
 					case 'move':
-						await this.moveFile(folder, fullUrl, targetFile, uid);
+						await this.moveFile(folder, hostdomain, targetFile, uid);
 						break;
 
 					case 'delete':
